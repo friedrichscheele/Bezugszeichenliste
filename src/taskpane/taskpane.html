@@ -1,0 +1,1114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Patent Reference Scanner</title>
+
+  <!-- Office.js must come first -->
+  <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+
+  <!-- Add-in modules (served from the same folder as this file) -->
+  <script src="stopwords.js"></script>
+  <script src="storage.js"></script>
+
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@300;400;600&display=swap');
+
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:      #0f1117;
+      --surface: #181c27;
+      --border:  #2a2f3d;
+      --accent:  #4fffb0;
+      --accent2: #00bfff;
+      --accent3: #f7c948;
+      --text:    #e2e8f0;
+      --muted:   #64748b;
+      --danger:  #ff6b6b;
+      --mono:    'IBM Plex Mono', monospace;
+      --sans:    'IBM Plex Sans', sans-serif;
+    }
+
+    html, body { height: 100%; background: var(--bg); color: var(--text); font-family: var(--sans); font-size: 13px; }
+
+    /* ── Tab Bar ── */
+    .tab-bar {
+      display: flex; border-bottom: 1px solid var(--border);
+      padding: 0 14px; gap: 2px; flex-shrink: 0; background: var(--bg);
+    }
+    .tab {
+      padding: 9px 12px 8px; font-size: 11px; font-weight: 600;
+      font-family: var(--mono); letter-spacing: 0.04em;
+      color: var(--muted); cursor: pointer;
+      border-bottom: 2px solid transparent; margin-bottom: -1px;
+      transition: color 0.2s, border-color 0.2s; white-space: nowrap;
+    }
+    .tab:hover { color: var(--text); }
+    .tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+
+    /* ── Layout ── */
+    #app { display: flex; flex-direction: column; height: 100%; }
+    .panel {
+      display: none; flex-direction: column; flex: 1;
+      padding: 13px 15px; gap: 11px; overflow: hidden; min-height: 0;
+    }
+    .panel.active { display: flex; }
+
+    /* ── Header ── */
+    header { display: flex; align-items: center; gap: 9px; flex-shrink: 0; }
+    .logo {
+      width: 29px; height: 29px;
+      background: linear-gradient(135deg, var(--accent), var(--accent2));
+      border-radius: 7px; display: flex; align-items: center;
+      justify-content: center; font-size: 14px; flex-shrink: 0;
+    }
+    header h1 { font-family: var(--mono); font-size: 12px; font-weight: 600; color: var(--accent); letter-spacing: 0.05em; }
+    header p  { font-size: 10px; color: var(--muted); margin-top: 1px; }
+
+    /* ── Config Panel ── */
+    .config-panel {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 9px; padding: 10px 12px; flex-shrink: 0;
+    }
+    .config-panel > label {
+      display: block; font-size: 10px; font-weight: 600;
+      text-transform: uppercase; letter-spacing: 0.08em;
+      color: var(--muted); margin-bottom: 5px;
+    }
+    input[type="text"] {
+      width: 100%; background: var(--bg); border: 1px solid var(--border);
+      border-radius: 6px; color: var(--text); font-family: var(--mono); font-size: 11px;
+      padding: 6px 9px; outline: none; transition: border-color 0.2s;
+    }
+    input[type="text"]:focus { border-color: var(--accent); }
+    .hint { font-size: 10px; color: var(--muted); margin-top: 4px; font-family: var(--mono); }
+    .hint code { color: var(--accent2); background: rgba(0,191,255,0.08); padding: 1px 4px; border-radius: 3px; }
+
+    /* ── Buttons ── */
+    .btn-primary {
+      background: var(--accent); color: #000; border: none; border-radius: 7px;
+      font-family: var(--mono); font-size: 11px; font-weight: 600;
+      padding: 8px 13px; cursor: pointer; letter-spacing: 0.03em;
+      transition: opacity 0.2s, transform 0.1s; white-space: nowrap;
+    }
+    .btn-primary:hover  { opacity: 0.85; }
+    .btn-primary:active { transform: scale(0.97); }
+    .btn-primary:disabled { opacity: 0.4; cursor: not-allowed; }
+
+    .btn-secondary {
+      background: transparent; color: var(--muted);
+      border: 1px solid var(--border); border-radius: 7px;
+      font-family: var(--mono); font-size: 11px;
+      padding: 5px 10px; cursor: pointer;
+      transition: color 0.2s, border-color 0.2s; white-space: nowrap;
+    }
+    .btn-secondary:hover { color: var(--text); border-color: var(--muted); }
+
+    .btn-warn {
+      background: rgba(247,201,72,0.1); color: var(--accent3);
+      border: 1px solid rgba(247,201,72,0.3); border-radius: 7px;
+      font-family: var(--mono); font-size: 11px; font-weight: 600;
+      padding: 8px 13px; cursor: pointer; transition: background 0.2s; white-space: nowrap;
+    }
+    .btn-warn:hover { background: rgba(247,201,72,0.2); }
+    .btn-warn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+    /* ── Status Bar ── */
+    .status-bar { display: flex; align-items: center; gap: 7px; font-size: 11px; color: var(--muted); min-height: 16px; flex-shrink: 0; }
+    .status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); transition: background 0.3s; flex-shrink: 0; }
+    .status-dot.scanning { background: var(--accent);  animation: pulse 1s infinite; }
+    .status-dot.found    { background: var(--accent); }
+    .status-dot.none     { background: var(--danger); }
+    .status-dot.working  { background: var(--accent3); animation: pulse 1s infinite; }
+    .status-dot.ok       { background: var(--accent3); }
+    .status-dot.saving   { background: var(--accent2); animation: pulse 0.7s infinite; }
+    @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.3} }
+
+    /* ── Results ── */
+    .results-header { display: flex; justify-content: space-between; align-items: center; flex-shrink: 0; }
+    .results-title  { font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+    .badge {
+      background: rgba(79,255,176,0.15); color: var(--accent);
+      font-family: var(--mono); font-size: 10px; font-weight: 600;
+      padding: 2px 8px; border-radius: 20px; border: 1px solid rgba(79,255,176,0.3);
+    }
+    .results-list {
+      flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; min-height: 0;
+    }
+    .result-item {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 7px;
+      padding: 7px 10px; display: flex; align-items: flex-start;
+      cursor: pointer; transition: border-color 0.2s, background 0.2s;
+      animation: slideIn 0.2s ease both;
+    }
+    @keyframes slideIn { from{opacity:0;transform:translateY(4px)} to{opacity:1;transform:translateY(0)} }
+    .result-item:hover { border-color: var(--accent); background: rgba(79,255,176,0.04); }
+    .result-word { font-family: var(--mono); font-size: 12px; font-weight: 600; color: var(--text); }
+    .result-num  { font-family: var(--mono); font-size: 12px; color: var(--accent2); font-weight: 600; }
+    .result-ctx  { font-size: 10px; color: var(--muted); margin-top: 2px; }
+
+    .empty-state {
+      flex: 1; display: flex; flex-direction: column; align-items: center;
+      justify-content: center; gap: 7px; color: var(--muted);
+      font-size: 12px; text-align: center; padding: 20px;
+    }
+    .empty-icon { font-size: 26px; opacity: 0.4; }
+    .export-row { display: flex; gap: 7px; flex-shrink: 0; flex-wrap: wrap; }
+
+    /* ── Editor ── */
+    .editor-hint {
+      font-size: 10px; color: var(--muted); font-family: var(--mono); flex-shrink: 0;
+      background: rgba(0,191,255,0.05); border: 1px solid rgba(0,191,255,0.12);
+      border-radius: 6px; padding: 7px 10px; line-height: 1.65;
+    }
+    .editor-hint code { color: var(--accent2); }
+    .editor-toolbar { display: flex; gap: 7px; flex-shrink: 0; align-items: center; flex-wrap: wrap; }
+    #editorArea, #stopwordsArea {
+      flex: 1; min-height: 0;
+      background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
+      color: var(--text); font-family: var(--mono); font-size: 12px;
+      padding: 10px 12px; outline: none; resize: none; line-height: 1.75; overflow-y: auto;
+    }
+    #editorArea:focus, #stopwordsArea:focus { border-color: var(--accent); }
+
+    /* ── Claims ── */
+    .claims-info {
+      background: rgba(247,201,72,0.06); border: 1px solid rgba(247,201,72,0.2);
+      border-radius: 8px; padding: 10px 12px; font-size: 11px; color: var(--accent3);
+      line-height: 1.65; flex-shrink: 0;
+    }
+    .option-row { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+    .option-row label {
+      font-size: 11px; color: var(--muted); cursor: pointer;
+      user-select: none; display: flex; align-items: center; gap: 6px;
+    }
+    input[type="checkbox"] { width: 13px; height: 13px; accent-color: var(--accent); cursor: pointer; }
+
+    /* ── Inline confirm dialog ── */
+    .confirm-overlay {
+      position: fixed; inset: 0; background: rgba(0,0,0,0.55);
+      display: flex; align-items: center; justify-content: center;
+      z-index: 1000; animation: fadeIn 0.15s ease;
+    }
+    @keyframes fadeIn { from{opacity:0} to{opacity:1} }
+    .confirm-box {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 10px; padding: 18px 20px; max-width: 260px; width: 90%;
+      box-shadow: 0 8px 32px rgba(0,0,0,0.5);
+    }
+    .confirm-box p {
+      font-size: 12px; color: var(--text); line-height: 1.6; margin-bottom: 14px;
+    }
+    .confirm-box .confirm-btns {
+      display: flex; gap: 8px; justify-content: flex-end;
+    }
+
+    /* Scrollbar */
+    ::-webkit-scrollbar { width: 4px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+  </style>
+</head>
+<body>
+<div id="app">
+
+  <!-- ── Tab Bar ── -->
+  <div class="tab-bar">
+    <div class="tab active" id="tab-scan"      onclick="switchTab('scan')">① SCAN</div>
+    <div class="tab"        id="tab-editor"    onclick="switchTab('editor')">② EDIT PAIRS</div>
+    <div class="tab"        id="tab-claims"    onclick="switchTab('claims')">③ INSERT</div>
+    <div class="tab"        id="tab-stopwords" onclick="switchTab('stopwords')">⓪ STOPWORDS</div>
+  </div>
+
+  <!-- ══════════ TAB 1 — SCAN ══════════ -->
+  <div class="panel active" id="panel-scan">
+
+    <header>
+      <div class="logo">🔍</div>
+      <div>
+        <h1>PATENT REF SCANNER</h1>
+        <p>Extracts features &amp; reference numerals from the active document</p>
+      </div>
+    </header>
+
+    <div class="config-panel">
+      <label>Regex Pattern</label>
+      <input type="text" id="patternInput"
+        value="((?:[A-Za-zÄÖÜäöüß]+\s+){1,3})(\d+[a-z]?)"
+        placeholder="Enter regex…" />
+      <div class="hint">
+        Matches <code>1–3 Words + Numeral</code> — e.g. <code>drive shaft 12</code>, <code>lever 7a</code>
+      </div>
+    </div>
+
+    <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:11px;color:var(--muted);user-select:none;flex-shrink:0;">
+      <input type="checkbox" id="filterStopwords" checked
+        style="width:13px;height:13px;accent-color:var(--accent);cursor:pointer;" />
+      <span>Filter common words <span style="color:var(--border);font-family:var(--mono);">(and, to, the…)</span></span>
+    </label>
+
+    <div style="display:flex;gap:8px;align-items:center;flex-shrink:0;">
+      <button class="btn-primary" id="scanBtn" onclick="runScan()">▶ Scan Document</button>
+      <div class="status-bar">
+        <div class="status-dot" id="statusDot"></div>
+        <span id="statusText">Initialising…</span>
+      </div>
+    </div>
+
+    <div class="results-header">
+      <span class="results-title">Results</span>
+      <div style="display:flex;gap:6px;align-items:center;">
+        <span class="badge" id="countBadge" style="display:none"></span>
+        <span id="savedLabel" style="font-size:10px;color:var(--muted);display:none;font-family:var(--mono);"></span>
+      </div>
+    </div>
+
+    <div class="results-list" id="resultsList">
+      <div class="empty-state">
+        <div class="empty-icon">📄</div>
+        <div>Press <strong>Scan Document</strong> to find<br/>all feature–numeral pairs.</div>
+      </div>
+    </div>
+
+    <div class="export-row" id="exportRow" style="display:none">
+      <button class="btn-secondary" onclick="insertListIntoDoc()">📋 Insert List</button>
+      <button class="btn-secondary" onclick="copyToClipboard()">📎 Copy</button>
+      <button class="btn-secondary" onclick="clearSavedResults()" title="Clear saved results">🗑 Clear Saved</button>
+      <button class="btn-secondary" style="margin-left:auto;" onclick="sendToEditor()">✏️ Edit Pairs →</button>
+    </div>
+
+  </div><!-- /panel-scan -->
+
+  <!-- ══════════ TAB 2 — EDIT PAIRS ══════════ -->
+  <div class="panel" id="panel-editor">
+
+    <div class="editor-hint">
+      One pair per line: &nbsp;<code>feature name = 12, 7a</code><br/>
+      Numbers comma-separated. Edit, delete or add lines freely before inserting.<br/>
+      Changes are <strong>auto-saved and instantly shared</strong> across all open Word instances.
+    </div>
+
+    <div class="editor-toolbar">
+      <button class="btn-primary" style="font-size:11px;padding:7px 12px;" onclick="addEditorRow()">+ Row</button>
+      <button class="btn-secondary" onclick="sortEditorRows()">↕ Sort</button>
+      <button class="btn-secondary" onclick="clearEditor()">✕ Clear</button>
+      <span style="flex:1"></span>
+      <button class="btn-secondary" onclick="switchTab('claims')">→ Insert</button>
+    </div>
+
+    <textarea id="editorArea" spellcheck="false"
+      placeholder="Scan a document first, or type pairs manually:&#10;drive shaft = 12&#10;piston = 7, 7a&#10;housing cover = 3"></textarea>
+
+    <div class="status-bar">
+      <div class="status-dot" id="editorDot"></div>
+      <span id="editorStatus">Edit feature–numeral pairs above</span>
+    </div>
+
+  </div><!-- /panel-editor -->
+
+  <!-- ══════════ TAB 3 — INSERT INTO CLAIMS ══════════ -->
+  <div class="panel" id="panel-claims">
+
+    <div class="claims-info">
+      <strong>How it works:</strong> Searches the currently active Word document for each
+      feature name from the <em>Edit Pairs</em> tab and inserts its reference numeral(s)
+      in brackets immediately after — e.g. <em>drive shaft</em> → <em>drive shaft (12)</em>.
+    </div>
+
+    <div class="option-row">
+      <label><input type="checkbox" id="optMatchCase" /> Case-sensitive matching</label>
+    </div>
+    <div class="option-row">
+      <label><input type="checkbox" id="optSkipExisting" checked /> Skip occurrences already followed by a bracket</label>
+    </div>
+    <div class="option-row">
+      <label><input type="checkbox" id="optWholeWord" checked /> Whole-word matching only</label>
+    </div>
+
+    <button class="btn-warn" id="insertClaimsBtn" onclick="insertIntoClaimsDoc()">
+      ⚡ Insert Reference Numerals into Active Document
+    </button>
+
+    <div class="status-bar">
+      <div class="status-dot" id="claimsDot"></div>
+      <span id="claimsStatus">Ready — open your claims document and press the button above</span>
+    </div>
+
+    <div class="results-list" id="claimsLog">
+      <div class="empty-state">
+        <div class="empty-icon">⚡</div>
+        <div>Results will appear here after insertion.</div>
+      </div>
+    </div>
+
+  </div><!-- /panel-claims -->
+
+  <!-- ══════════ TAB 0 — STOPWORDS ══════════ -->
+  <div class="panel" id="panel-stopwords">
+
+    <div class="editor-hint">
+      One word per line. Words in this list are excluded when
+      <em>Filter common words</em> is active.<br/>
+      Changes take effect <strong>immediately</strong> and are shared across
+      all open Word instances. Use <strong>Reset to Defaults</strong> to
+      restore the built-in list from <code>stopwords.js</code>.
+    </div>
+
+    <div class="editor-toolbar">
+      <button class="btn-primary" style="font-size:11px;padding:7px 12px;" onclick="addStopwordRow()">+ Word</button>
+      <button class="btn-secondary" onclick="sortStopwords()">↕ Sort</button>
+      <button class="btn-secondary" onclick="resetStopwords()">↺ Reset</button>
+      <span style="flex:1"></span>
+      <span id="swCountLabel" style="font-size:10px;color:var(--muted);font-family:var(--mono);"></span>
+    </div>
+
+    <textarea id="stopwordsArea" spellcheck="false"
+      placeholder="Loading stopwords…"></textarea>
+
+    <div class="status-bar">
+      <div class="status-dot" id="stopwordsDot"></div>
+      <span id="stopwordsStatus">Stopwords loaded from stopwords.js</span>
+    </div>
+
+  </div><!-- /panel-stopwords -->
+
+</div><!-- /#app -->
+
+<script>
+/* ═══════════════════════════════════════════
+   STOPWORDS — live-reloadable
+   Built from stopwords.js default list, but
+   overridden by the user-edited copy in
+   localStorage whenever one exists.
+═══════════════════════════════════════════ */
+let STOPWORDS = new Set(); // populated by rebuildStopwords()
+
+/**
+ * Read the stopwords textarea (or localStorage, or the default file list),
+ * rebuild the active STOPWORDS Set, and update the word-count label.
+ */
+function rebuildStopwords(source) {
+  // source = 'textarea' | 'storage' | 'default'
+  let words = [];
+  if (source === 'textarea') {
+    words = document.getElementById('stopwordsArea').value
+      .split('\n').map(w => w.trim().toLowerCase()).filter(Boolean);
+  } else if (source === 'storage') {
+    const saved = PatentStorage.loadShared('stopwords');
+    words = saved ? saved : _defaultStopwords();
+  } else {
+    words = _defaultStopwords();
+  }
+  STOPWORDS = new Set(words);
+  _updateSwCount();
+}
+
+function _defaultStopwords() {
+  return (typeof STOPWORDS_LIST !== 'undefined' ? STOPWORDS_LIST : [])
+    .map(w => w.toLowerCase());
+}
+
+function _updateSwCount() {
+  const el = document.getElementById('swCountLabel');
+  if (el) el.textContent = STOPWORDS.size + ' words';
+}
+
+/* ═══════════════════════════════════════════
+   STATE
+═══════════════════════════════════════════ */
+let currentMatches = [];
+let currentGroups  = [];
+let editorSaveTimer = null;   // debounce handle for auto-save
+
+/* ═══════════════════════════════════════════
+   TAB SWITCHING
+═══════════════════════════════════════════ */
+function switchTab(name) {
+  document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+  document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+  document.getElementById('tab-'   + name).classList.add('active');
+  document.getElementById('panel-' + name).classList.add('active');
+  // Populate stopwords textarea from current STOPWORDS set whenever tab opens
+  if (name === 'stopwords') {
+    const ta = document.getElementById('stopwordsArea');
+    if (!ta.dataset.loaded) {
+      _populateStopwordsTextarea();
+    }
+  }
+}
+
+/* ═══════════════════════════════════════════
+   OFFICE INIT — also restores persisted data
+═══════════════════════════════════════════ */
+Office.onReady(function(info) {
+  if (info.host !== Office.HostType.Word) {
+    setStatus('scan', 'none', 'Not running in Word');
+    document.getElementById('scanBtn').disabled = true;
+    document.getElementById('insertClaimsBtn').disabled = true;
+    return;
+  }
+
+  // ── Restore scan groups (RoamingSettings — per-user, per-restart) ──
+  const savedGroups = PatentStorage.loadRoaming('scanGroups');
+  if (savedGroups && savedGroups.length > 0) {
+    currentGroups = savedGroups.map(g => ({
+      word:    g.word,
+      numbers: new Set(g.numbers),
+      paras:   new Set(g.paras)
+    }));
+    renderResults();
+    setStatus('scan', 'found', `Restored ${currentGroups.length} terms from last session`);
+    showSavedLabel(PatentStorage.loadRoaming('scanTimestamp'));
+  } else {
+    setStatus('scan', 'ready', 'Ready — click Scan');
+  }
+
+  // ── Restore editor pairs (localStorage — shared across all Word instances) ──
+  const savedEditor = PatentStorage.loadShared('editorPairs');
+  if (savedEditor) {
+    document.getElementById('editorArea').value = savedEditor;
+    setStatus('editor', 'found', 'Pairs restored (shared storage)');
+  }
+
+  // ── Initialise STOPWORDS (localStorage overrides default file list) ──
+  const savedSW = PatentStorage.loadShared('stopwords');
+  if (savedSW) {
+    // User has a custom list stored — use it
+    document.getElementById('stopwordsArea').value = savedSW.join('\n');
+    document.getElementById('stopwordsArea').dataset.loaded = '1';
+    rebuildStopwords('textarea');
+    setStatus('stopwords', 'found', `Custom list: ${STOPWORDS.size} words (from shared storage)`);
+  } else {
+    // No custom list — use the default from stopwords.js
+    rebuildStopwords('default');
+    setStatus('stopwords', 'found', `Default list: ${STOPWORDS.size} words`);
+  }
+
+  // ── Auto-save stopwords textarea on edit (debounced, 600 ms) ──
+  let swSaveTimer = null;
+  document.getElementById('stopwordsArea').addEventListener('input', () => {
+    clearTimeout(swSaveTimer);
+    setStatus('stopwords', 'saving', 'Saving…');
+    swSaveTimer = setTimeout(() => {
+      try {
+        const words = document.getElementById('stopwordsArea').value
+          .split('\n').map(w => w.trim().toLowerCase()).filter(Boolean);
+        PatentStorage.saveShared('stopwords', words);
+        rebuildStopwords('textarea');
+        setStatus('stopwords', 'found', `Saved — ${STOPWORDS.size} words active`);
+      } catch(e) {
+        setStatus('stopwords', 'none', 'Save failed: ' + e.message);
+      }
+    }, 600);
+  });
+
+  // ── Live-sync stopwords from other Word instances ──
+  PatentStorage.onSharedChange('stopwords', (newValue) => {
+    if (newValue === null) {
+      // Another instance reset to defaults
+      rebuildStopwords('default');
+      _populateStopwordsTextarea();
+      setStatus('stopwords', 'found', 'Reset to defaults by another Word instance');
+      return;
+    }
+    // Rebuild set without disturbing textarea if user is currently editing
+    STOPWORDS = new Set(newValue.map(w => w.toLowerCase()));
+    _updateSwCount();
+    // Only update textarea if it hasn't been modified locally
+    const ta = document.getElementById('stopwordsArea');
+    if (!swSaveTimer) {
+      ta.value = newValue.join('\n');
+    }
+    setStatus('stopwords', 'found', `Updated from another Word instance — ${STOPWORDS.size} words`);
+  });
+  // localStorage is synchronous and instantly visible to sibling instances.
+  document.getElementById('editorArea').addEventListener('input', () => {
+    clearTimeout(editorSaveTimer);
+    setStatus('editor', 'saving', 'Saving…');
+    editorSaveTimer = setTimeout(() => {
+      try {
+        PatentStorage.saveShared('editorPairs', document.getElementById('editorArea').value);
+        setStatus('editor', 'found', 'Saved — visible in all open Word instances');
+      } catch(e) {
+        setStatus('editor', 'none', 'Save failed: ' + e.message);
+      }
+    }, 600);
+  });
+
+  // ── Live-sync: refresh textarea when another Word instance saves pairs ──
+  // The browser fires a StorageEvent in every other tab/window that shares
+  // the same add-in origin, so we get notified immediately.
+  PatentStorage.onSharedChange('editorPairs', (newValue) => {
+    if (newValue === null) {
+      document.getElementById('editorArea').value = '';
+      setStatus('editor', 'none', 'Pairs cleared by another Word instance');
+      return;
+    }
+    // Only update if this instance is not the one currently being edited
+    // (the StorageEvent never fires in the window that wrote the change,
+    //  so this handler only runs in the OTHER instances — safe to overwrite)
+    document.getElementById('editorArea').value = newValue;
+    setStatus('editor', 'found', 'Pairs updated from another Word instance');
+  });
+});
+
+/* ═══════════════════════════════════════════
+   STATUS
+═══════════════════════════════════════════ */
+function setStatus(panel, type, msg) {
+  const ids = {
+    scan:      ['statusDot',    'statusText'],
+    editor:    ['editorDot',    'editorStatus'],
+    claims:    ['claimsDot',    'claimsStatus'],
+    stopwords: ['stopwordsDot', 'stopwordsStatus'],
+    ready:     ['statusDot',    'statusText']   // alias
+  };
+  const entry = ids[panel] || ids['scan'];
+  const [dotId, txtId] = entry;
+  document.getElementById(dotId).className   = 'status-dot ' + type;
+  document.getElementById(txtId).textContent = msg;
+}
+
+function showSavedLabel(ts) {
+  const el = document.getElementById('savedLabel');
+  if (!el) return;
+  if (ts) {
+    const d = new Date(ts);
+    el.textContent = `saved ${d.toLocaleDateString()} ${d.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}`;
+    el.style.display = 'inline';
+  } else {
+    el.style.display = 'none';
+  }
+}
+
+/* ═══════════════════════════════════════════
+   SCAN
+═══════════════════════════════════════════ */
+async function runScan() {
+  const patternStr = document.getElementById('patternInput').value.trim();
+  if (!patternStr) { alert('Please enter a pattern.'); return; }
+
+  let regex;
+  try { regex = new RegExp(patternStr, 'g'); }
+  catch(e) { alert('Invalid regex: ' + e.message); return; }
+
+  setStatus('scan', 'scanning', 'Scanning…');
+  document.getElementById('scanBtn').disabled = true;
+  currentMatches = [];
+  currentGroups  = [];
+  const filterOn = document.getElementById('filterStopwords').checked;
+
+  try {
+    await Word.run(async (context) => {
+      const paragraphs = context.document.body.paragraphs;
+      paragraphs.load('items');
+      await context.sync();
+
+      const items = paragraphs.items;
+      items.forEach(p => p.load('text'));
+      await context.sync();
+
+      items.forEach((item, i) => {
+        const text = item.text;
+        if (!text.trim()) return;
+        regex.lastIndex = 0;
+        let m;
+        while ((m = regex.exec(text)) !== null) {
+          const rawPrefix = (m[1] || m[0]).trim();
+          const number    = m[2] || '';
+          const allWords  = rawPrefix.split(/\s+/).filter(Boolean);
+          const filtered  = filterOn
+            ? allWords.filter(w => !STOPWORDS.has(w.toLowerCase()))
+            : allWords;
+          if (filtered.length === 0) continue;
+          currentMatches.push({ word: filtered.join(' '), number, para: i + 1 });
+        }
+      });
+    });
+
+    // ── Pass 1: group by full word (case-insensitive), deduplicate numerals ──
+    const groupMap = new Map();
+    currentMatches.forEach(m => {
+      const key = m.word.toLowerCase();
+      if (!groupMap.has(key)) groupMap.set(key, { word: m.word, numbers: new Set(), paras: new Set() });
+      const g = groupMap.get(key);
+      if (m.number) g.numbers.add(m.number);
+      g.paras.add(m.para);
+    });
+
+    // ── Pass 2: collapse entries that share the same last word AND numeral ──
+    // e.g. "enlarge opening 170" + "implant opening 170"  →  "opening 170"
+    // Strategy:
+    //   For every multi-word key, check whether its last word appears as the
+    //   last word of ANY OTHER group with at least one overlapping numeral.
+    //   If so, merge both into a new (or existing) key that is just the last word.
+
+    const keys = Array.from(groupMap.keys());
+
+    // Build an index: lastWord → [fullKeys that end with this word]
+    const lastWordIndex = new Map();
+    keys.forEach(k => {
+      const lastWord = k.split(/\s+/).pop();
+      if (!lastWordIndex.has(lastWord)) lastWordIndex.set(lastWord, []);
+      lastWordIndex.get(lastWord).push(k);
+    });
+
+    // For each last word that has multiple full-phrase keys, check numeral overlap
+    lastWordIndex.forEach((fullKeys, lastWord) => {
+      if (fullKeys.length < 2) return; // nothing to collapse
+
+      // Collect all numerals across all groups sharing this last word
+      const allNums = new Set();
+      fullKeys.forEach(k => groupMap.get(k).numbers.forEach(n => allNums.add(n)));
+
+      // Find which numerals appear in MORE THAN ONE of those groups
+      const numCount = new Map();
+      fullKeys.forEach(k => {
+        groupMap.get(k).numbers.forEach(n => {
+          numCount.set(n, (numCount.get(n) || 0) + 1);
+        });
+      });
+      const sharedNums = new Set([...numCount].filter(([, c]) => c > 1).map(([n]) => n));
+
+      if (sharedNums.size === 0) return; // no overlapping numerals — keep as-is
+
+      // Ensure the collapsed (last-word-only) key exists in the map
+      if (!groupMap.has(lastWord)) {
+        groupMap.set(lastWord, { word: lastWord, numbers: new Set(), paras: new Set() });
+      }
+      const collapsed = groupMap.get(lastWord);
+
+      // Move shared numerals (and their paragraph refs) into the collapsed entry;
+      // remove them from the original multi-word groups
+      fullKeys.forEach(k => {
+        const g = groupMap.get(k);
+        sharedNums.forEach(n => {
+          if (g.numbers.has(n)) {
+            g.numbers.delete(n);
+            collapsed.numbers.add(n);
+            g.paras.forEach(p => collapsed.paras.add(p));
+          }
+        });
+        // If the multi-word group is now empty of numerals, remove it entirely
+        if (g.numbers.size === 0 && k !== lastWord) {
+          groupMap.delete(k);
+        }
+      });
+    });
+
+    currentGroups = Array.from(groupMap.values());
+
+    renderResults();
+
+    if (currentGroups.length === 0) {
+      setStatus('scan', 'none', 'No matches found');
+      showSavedLabel(null);
+    } else {
+      const total = currentGroups.reduce((s, g) => s + g.numbers.size, 0);
+      setStatus('scan', 'saving', 'Saving results…');
+
+      // Persist: Sets are not JSON-serialisable → convert to Arrays
+      const serialisable = currentGroups.map(g => ({
+        word:    g.word,
+        numbers: Array.from(g.numbers),
+        paras:   Array.from(g.paras)
+      }));
+      const ts = new Date().toISOString();
+      try {
+        await PatentStorage.saveRoaming('scanGroups',    serialisable);
+        await PatentStorage.saveRoaming('scanTimestamp', ts);
+        setStatus('scan', 'found', `${currentGroups.length} terms, ${total} numerals — saved`);
+        showSavedLabel(ts);
+      } catch(saveErr) {
+        // Non-fatal: results still shown, just not persisted
+        setStatus('scan', 'found', `${currentGroups.length} terms, ${total} numerals (save failed)`);
+        console.warn('Storage save error:', saveErr);
+      }
+    }
+  } catch(err) {
+    setStatus('scan', 'none', 'Error: ' + err.message);
+    console.error(err);
+  } finally {
+    document.getElementById('scanBtn').disabled = false;
+  }
+}
+
+/* ═══════════════════════════════════════════
+   RENDER RESULTS
+═══════════════════════════════════════════ */
+function renderResults() {
+  const list      = document.getElementById('resultsList');
+  const badge     = document.getElementById('countBadge');
+  const exportRow = document.getElementById('exportRow');
+  list.innerHTML  = '';
+
+  if (currentGroups.length === 0) {
+    badge.style.display     = 'none';
+    exportRow.style.display = 'none';
+    list.innerHTML = `<div class="empty-state"><div class="empty-icon">🔎</div><div>No patterns found.</div></div>`;
+    return;
+  }
+
+  badge.textContent       = currentGroups.length;
+  badge.style.display     = 'inline';
+  exportRow.style.display = 'flex';
+
+  currentGroups.forEach((g, idx) => {
+    const item = document.createElement('div');
+    item.className = 'result-item';
+    item.style.animationDelay = Math.min(idx * 20, 200) + 'ms';
+    item.onclick = () => highlightInDoc(g.word);
+
+    const numsArr  = Array.from(g.numbers);
+    const parasArr = Array.from(g.paras).sort((a, b) => a - b);
+    const numsHtml = numsArr
+      .map(n => `<span class="result-num">${escHtml(n)}</span>`)
+      .join('<span style="color:var(--muted)">, </span>');
+
+    item.innerHTML = `
+      <div style="min-width:0;flex:1">
+        <div style="display:flex;align-items:baseline;gap:5px;flex-wrap:wrap;">
+          <span class="result-word">${escHtml(g.word)}</span>
+          ${numsArr.length ? `<span style="color:var(--muted)">·</span> ${numsHtml}` : ''}
+        </div>
+        <div class="result-ctx">${parasArr.map(p => '¶' + p).join(', ')}</div>
+      </div>`;
+    list.appendChild(item);
+  });
+}
+
+/* ═══════════════════════════════════════════
+   CLEAR SAVED RESULTS
+═══════════════════════════════════════════ */
+async function clearSavedResults() {
+  const ok = await safeConfirm('Clear saved scan results? The current results are still visible until you reload.');
+  if (!ok) return;
+  try {
+    await PatentStorage.removeRoaming('scanGroups');
+    await PatentStorage.removeRoaming('scanTimestamp');
+    showSavedLabel(null);
+    setStatus('scan', 'none', 'Saved results cleared');
+  } catch(e) {
+    setStatus('scan', 'none', 'Could not clear: ' + e.message);
+  }
+}
+
+/* ═══════════════════════════════════════════
+   HIGHLIGHT IN DOC
+═══════════════════════════════════════════ */
+async function highlightInDoc(text) {
+  try {
+    await Word.run(async (context) => {
+      const results = context.document.body.search(text, { matchCase: false });
+      results.load('items');
+      await context.sync();
+      if (results.items.length > 0) {
+        results.items[0].select();
+        await context.sync();
+      }
+    });
+  } catch(e) { console.warn('highlight:', e); }
+}
+
+/* ═══════════════════════════════════════════
+   INSERT LIST / COPY
+═══════════════════════════════════════════ */
+async function insertListIntoDoc() {
+  if (!currentGroups.length) return;
+  try {
+    await Word.run(async (context) => {
+      const body = context.document.body;
+      body.insertParagraph('── Patent Reference Numerals ──', Word.InsertLocation.end);
+      currentGroups.forEach(g => {
+        const nums = Array.from(g.numbers).join(', ');
+        body.insertParagraph(nums ? `${g.word} = ${nums}` : g.word, Word.InsertLocation.end);
+      });
+      await context.sync();
+    });
+    setStatus('scan', 'found', 'List inserted into document');
+  } catch(e) { alert('Could not insert: ' + e.message); }
+}
+
+function copyToClipboard() {
+  if (!currentGroups.length) return;
+  const text = currentGroups.map(g => {
+    const nums = Array.from(g.numbers).join(', ');
+    return nums ? `${g.word} = ${nums}` : g.word;
+  }).join('\n');
+  navigator.clipboard.writeText(text)
+    .then(() => setStatus('scan', 'found', 'Copied!'))
+    .catch(() => {
+      const ta = document.createElement('textarea');
+      ta.value = text; document.body.appendChild(ta); ta.select();
+      document.execCommand('copy'); document.body.removeChild(ta);
+      setStatus('scan', 'found', 'Copied!');
+    });
+}
+
+/* ═══════════════════════════════════════════
+   SEND TO EDITOR
+═══════════════════════════════════════════ */
+function sendToEditor() {
+  if (!currentGroups.length) { alert('Run a scan first.'); return; }
+  const lines = currentGroups.map(g => {
+    const nums = Array.from(g.numbers).join(', ');
+    return nums ? `${g.word} = ${nums}` : g.word;
+  });
+  document.getElementById('editorArea').value = lines.join('\n');
+  setStatus('editor', 'found', `${currentGroups.length} pairs loaded from scan`);
+  switchTab('editor');
+  // Trigger auto-save for the newly loaded content
+  document.getElementById('editorArea').dispatchEvent(new Event('input'));
+}
+
+/* ═══════════════════════════════════════════
+   EDITOR HELPERS
+═══════════════════════════════════════════ */
+function addEditorRow() {
+  const ta = document.getElementById('editorArea');
+  const v  = ta.value.trimEnd();
+  ta.value = (v ? v + '\n' : '') + ' = ';
+  ta.focus();
+  setTimeout(() => ta.setSelectionRange(ta.value.length - 3, ta.value.length - 3), 0);
+  ta.dispatchEvent(new Event('input')); // trigger auto-save
+}
+
+function sortEditorRows() {
+  const ta    = document.getElementById('editorArea');
+  const lines = ta.value.split('\n').filter(l => l.trim());
+  lines.sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
+  ta.value = lines.join('\n');
+  setStatus('editor', 'saving', 'Sorting & saving…');
+  ta.dispatchEvent(new Event('input'));
+}
+
+/* ═══════════════════════════════════════════
+   SAFE CONFIRM  (replaces window.confirm which
+   is blocked in Office WebView environments)
+═══════════════════════════════════════════ */
+function safeConfirm(message) {
+  return new Promise((resolve) => {
+    const overlay = document.createElement('div');
+    overlay.className = 'confirm-overlay';
+    overlay.innerHTML = `
+      <div class="confirm-box">
+        <p>${escHtml(message)}</p>
+        <div class="confirm-btns">
+          <button class="btn-secondary" id="_confirmNo">Cancel</button>
+          <button class="btn-primary"   id="_confirmYes" style="font-size:11px;padding:7px 13px;">OK</button>
+        </div>
+      </div>`;
+    document.body.appendChild(overlay);
+    overlay.querySelector('#_confirmYes').onclick = () => { document.body.removeChild(overlay); resolve(true);  };
+    overlay.querySelector('#_confirmNo').onclick  = () => { document.body.removeChild(overlay); resolve(false); };
+  });
+}
+
+function clearEditor() {
+  safeConfirm('Clear all pairs? This will also remove the shared copy visible to other Word instances.')
+    .then(ok => {
+      if (!ok) return;
+      clearTimeout(editorSaveTimer);
+      editorSaveTimer = null;
+      document.getElementById('editorArea').value = '';
+      try { PatentStorage.removeShared('editorPairs'); } catch(e) { console.warn('removeShared:', e); }
+      setStatus('editor', 'none', 'Cleared — all Word instances updated');
+    });
+}
+
+/* ═══════════════════════════════════════════
+   STOPWORDS PANEL HELPERS
+═══════════════════════════════════════════ */
+
+/** Fill the stopwords textarea from the current active STOPWORDS Set */
+function _populateStopwordsTextarea() {
+  const ta    = document.getElementById('stopwordsArea');
+  const saved = PatentStorage.loadShared('stopwords');
+  const words = saved ? saved : _defaultStopwords();
+  ta.value = words.slice().sort((a,b) => a.localeCompare(b)).join('\n');
+  ta.dataset.loaded = '1';
+  _updateSwCount();
+}
+
+function addStopwordRow() {
+  const ta = document.getElementById('stopwordsArea');
+  ta.value = (ta.value.trimEnd() ? ta.value.trimEnd() + '\n' : '') + '';
+  ta.focus();
+  ta.setSelectionRange(ta.value.length, ta.value.length);
+  ta.dispatchEvent(new Event('input'));
+}
+
+function sortStopwords() {
+  const ta    = document.getElementById('stopwordsArea');
+  const words = ta.value.split('\n').map(w => w.trim().toLowerCase()).filter(Boolean);
+  words.sort((a,b) => a.localeCompare(b));
+  // Deduplicate while sorting
+  ta.value = [...new Set(words)].join('\n');
+  setStatus('stopwords', 'saving', 'Sorting & saving…');
+  ta.dispatchEvent(new Event('input'));
+}
+
+function resetStopwords() {
+  safeConfirm('Reset to the built-in default list from stopwords.js?\nYour custom edits will be lost.')
+    .then(ok => {
+      if (!ok) return;
+      try { PatentStorage.removeShared('stopwords'); } catch(e) { console.warn('removeShared:', e); }
+      const ta    = document.getElementById('stopwordsArea');
+      const words = _defaultStopwords().slice().sort((a,b) => a.localeCompare(b));
+      ta.value = words.join('\n');
+      ta.dataset.loaded = '1';
+      rebuildStopwords('default');
+      setStatus('stopwords', 'found', `Reset to defaults — ${STOPWORDS.size} words`);
+    });
+}
+
+/* ═══════════════════════════════════════════
+   PARSE EDITOR PAIRS
+   → Array of { feature: string, nums: string[] }
+═══════════════════════════════════════════ */
+function parseEditorPairs() {
+  const raw = document.getElementById('editorArea').value;
+  return raw.split('\n')
+    .map(line => line.trim())
+    .filter(line => line.includes('='))
+    .map(line => {
+      const eq      = line.indexOf('=');
+      const feature = line.substring(0, eq).trim();
+      const numPart = line.substring(eq + 1).trim();
+      const nums    = numPart.split(',')
+        .map(n => n.trim())
+        .filter(n => /^\d+[a-z]?$/.test(n));
+      return feature ? { feature, nums } : null;
+    })
+    .filter(Boolean);
+}
+
+/* ═══════════════════════════════════════════
+   INSERT REFERENCE NUMERALS INTO CLAIMS
+═══════════════════════════════════════════ */
+async function insertIntoClaimsDoc() {
+  const pairs = parseEditorPairs();
+  if (pairs.length === 0) {
+    alert('No valid pairs found.\n\nGo to "Edit Pairs" and use the format:\n  drive shaft = 12\n  piston = 7, 7a');
+    return;
+  }
+
+  const matchCase = document.getElementById('optMatchCase').checked;
+  const skipExist = document.getElementById('optSkipExisting').checked;
+  const wholeWord = document.getElementById('optWholeWord').checked;
+
+  setStatus('claims', 'working', 'Processing…');
+  document.getElementById('insertClaimsBtn').disabled = true;
+
+  const log = document.getElementById('claimsLog');
+  log.innerHTML = '';
+
+  let cntInserted = 0;
+  let cntSkipped  = 0;
+  let cntNotFound = 0;
+
+  try {
+    await Word.run(async (context) => {
+      const body = context.document.body;
+
+      for (const pair of pairs) {
+        if (pair.nums.length === 0) {
+          logLine(log, '⬜', pair.feature, '', 'no numerals — skipped');
+          continue;
+        }
+
+        const bracketStr = '(' + pair.nums.join(', ') + ')';
+        const results    = body.search(pair.feature, { matchCase, matchWholeWord: wholeWord });
+        results.load('items');
+        await context.sync();
+
+        if (results.items.length === 0) {
+          cntNotFound++;
+          logLine(log, '⬜', pair.feature, bracketStr, 'not found in document');
+          continue;
+        }
+
+        results.items.forEach(r => r.load('text'));
+        const paraRanges = results.items.map(r => r.paragraphs.getFirst());
+        paraRanges.forEach(p => p.load('text'));
+        await context.sync();
+
+        let pairCount = 0;
+
+        for (let i = 0; i < results.items.length; i++) {
+          const range    = results.items[i];
+          const paraText = paraRanges[i].text;
+
+          if (skipExist) {
+            const pos = matchCase
+              ? paraText.indexOf(pair.feature)
+              : paraText.toLowerCase().indexOf(pair.feature.toLowerCase());
+            if (pos >= 0) {
+              const afterText = paraText.substring(pos + pair.feature.length).trimStart();
+              if (afterText.startsWith('(')) {
+                cntSkipped++;
+                if (i === 0) logLine(log, '⏭', pair.feature, bracketStr, 'already bracketed — skipped');
+                continue;
+              }
+            }
+          }
+
+          range.insertText(' ' + bracketStr, Word.InsertLocation.after);
+          pairCount++;
+          cntInserted++;
+        }
+
+        await context.sync();
+        if (pairCount > 0) logLine(log, '✅', pair.feature, bracketStr, `inserted ${pairCount}×`);
+      }
+    });
+
+    const summary = `Done: ${cntInserted} inserted, ${cntSkipped} skipped, ${cntNotFound} not found`;
+    setStatus('claims', 'ok', summary);
+    addLogSummary(log, cntInserted, cntSkipped, cntNotFound);
+
+  } catch(err) {
+    setStatus('claims', 'none', 'Error: ' + err.message);
+    console.error(err);
+    logLine(log, '❌', 'Error', '', err.message);
+  } finally {
+    document.getElementById('insertClaimsBtn').disabled = false;
+  }
+}
+
+/* ═══════════════════════════════════════════
+   LOG HELPERS
+═══════════════════════════════════════════ */
+function logLine(container, icon, feature, nums, note) {
+  const empty = container.querySelector('.empty-state');
+  if (empty) empty.remove();
+  const row = document.createElement('div');
+  row.style.cssText = 'display:flex;align-items:baseline;gap:6px;flex-wrap:wrap;padding:5px 9px;border-radius:6px;background:var(--surface);border:1px solid var(--border);font-size:11px;animation:slideIn 0.18s ease both;';
+  row.innerHTML =
+    `<span style="flex-shrink:0">${icon}</span>` +
+    `<span style="font-family:var(--mono);color:var(--text);font-weight:600;">${escHtml(feature)}</span>` +
+    (nums ? `<span style="color:var(--accent2);font-family:var(--mono);">${escHtml(nums)}</span>` : '') +
+    `<span style="color:var(--muted);font-size:10px;margin-left:auto;white-space:nowrap;">${escHtml(note)}</span>`;
+  container.appendChild(row);
+}
+
+function addLogSummary(container, ins, skip, notF) {
+  const div = document.createElement('div');
+  div.style.cssText = 'margin-top:5px;padding:8px 10px;border-radius:6px;font-size:11px;font-family:var(--mono);background:rgba(79,255,176,0.07);border:1px solid rgba(79,255,176,0.2);color:var(--accent);';
+  div.textContent = `✅ ${ins} inserted   ⏭ ${skip} skipped   ⬜ ${notF} not found`;
+  container.appendChild(div);
+}
+
+/* ═══════════════════════════════════════════
+   UTILITY
+═══════════════════════════════════════════ */
+function escHtml(str) {
+  return String(str)
+    .replace(/&/g,'&amp;').replace(/</g,'&lt;')
+    .replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+</script>
+</body>
+</html>
